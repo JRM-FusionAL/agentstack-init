@@ -78,13 +78,18 @@ to `<project-dir>/.fusional/`.
 
 ```
 agentstack-init audit [--harness claude_code|hermes] [--project-dir <path>]
+                      [--check-connectivity --allow-origin <harness>=<origin> ...]
 ```
 
 1. Calls `detect_harness()` to find installed harnesses on the system.
 2. Matches the requested harness by name; if not found, prints a CTA and exits.
 3. Calls `audit_harness()` — inspects the harness config directory for:
    - **Claude Code:** missing `CLAUDE.md`, missing MCP servers (checks `.mcp.json`,
-     `~/.claude.json` user-scoped and project-scoped), unreachable server URLs.
+     `~/.claude.json` user-scoped and project-scoped), and, only with
+     `--check-connectivity`, unreachable server URLs. The audit is offline by default and
+     only contacts origins named with `--allow-origin` (e.g.
+     `claude_code=http://localhost:9107`); other URLs are listed as skipped, not scored.
+     Server `command`/`args` entries are read as data and never executed.
    - **Hermes:** missing or unreadable `~/.hermes/config.yaml`, missing MCP servers
      (checks `mcp_servers` top-level mapping and legacy `mcp.servers` list).
 4. Prints issues with severity symbols (`✗` error, `⚠` warning) and remediation.
@@ -127,7 +132,7 @@ Tracks version drift of installed harnesses:
 ## MCP Server
 
 ```
-agentstack-init serve    # via systemd unit; runs on 0.0.0.0:8200
+agentstack-init serve    # via systemd unit; runs on 127.0.0.1:8200
 ```
 
 Uses `FastMCP` with SSE transport. Exposes four tools — thin wrappers over the
@@ -140,8 +145,17 @@ Uses `FastMCP` with SSE transport. Exposes four tools — thin wrappers over the
 | `scaffold_claude_md(harness_name, project_name)` | `scaffold.scaffold_claude_md()` | Rendered markdown string |
 | `scaffold_mcp_config(harness_name)` | `scaffold.scaffold_mcp_config()` | JSON or YAML string |
 
-Configured via environment variables `AGENTSTACK_HOST` (default `0.0.0.0`) and
+Configured via environment variables `AGENTSTACK_HOST` (default `127.0.0.1`) and
 `AGENTSTACK_PORT` (default `8200`). Uses `python-dotenv` to load `.env`.
+
+A non-loopback `AGENTSTACK_HOST` is refused at startup unless `AGENTSTACK_ALLOW_REMOTE=1`,
+`AGENTSTACK_AUTH_TOKEN` (16+ chars; clients send `Authorization: Bearer <token>`) and
+`AGENTSTACK_PERMITTED_ROOTS` (os.pathsep-separated) are all set. Directories passed to tools are
+resolved (realpath) against the permitted roots; loopback defaults to the home directory and
+the working directory. Shared listeners return minimal output (URLs reduced to their origin,
+home-relative config roots). Connectivity checks in the server require
+`AGENTSTACK_CHECK_CONNECTIVITY=1` plus `AGENTSTACK_ORIGIN_ALLOWLIST`
+(`claude_code=http://localhost:9107,hermes=...`).
 
 ---
 

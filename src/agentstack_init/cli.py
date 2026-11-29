@@ -11,6 +11,7 @@ from .harness.audit import audit_harness as _audit_harness
 from .harness.detect import detect_harness as _detect_harness
 from .harness.scaffold import scaffold_claude_md as _scaffold_claude_md
 from .harness.scaffold import scaffold_mcp_config as _scaffold_mcp_config
+from .policy import OriginAllowlist, PolicyError
 
 app = typer.Typer(help="Audit and scaffold AI harness configs.")
 
@@ -83,9 +84,28 @@ def init(
 def audit(
     harness: str = typer.Option("claude_code", help="Harness to audit: claude_code | hermes"),
     project_dir: str = typer.Option(".", help="Project root directory"),
+    check_connectivity: bool = typer.Option(
+        False,
+        "--check-connectivity",
+        help="Probe MCP server URLs. Offline by default; only origins named with "
+        "--allow-origin are contacted.",
+    ),
+    allow_origin: list[str] = typer.Option(
+        [],
+        "--allow-origin",
+        help="Origin a connectivity check may contact, as <harness>=<scheme://host[:port]> "
+        "(repeatable), e.g. claude_code=http://localhost:9107",
+    ),
 ):
     """Run harness audit, print report, write .fusional/audit-report.json"""
     cwd = Path(project_dir).resolve()
+    allowlist = None
+    if check_connectivity:
+        try:
+            allowlist = OriginAllowlist.from_entries(allow_origin)
+        except PolicyError as exc:
+            typer.echo(f"✗  {exc}", err=True)
+            raise typer.Exit(2)
     harnesses = _detect_harness(cwd)
 
     matched = next((h for h in harnesses if h.name == harness), None)
@@ -94,7 +114,7 @@ def audit(
         typer.echo(CTA)
         raise typer.Exit(0)
 
-    report = _audit_harness(matched.config_root, harness, cwd)
+    report = _audit_harness(matched.config_root, harness, cwd, connectivity=allowlist)
 
     for issue in report.issues:
         symbol = "✗" if issue.severity == "error" else "⚠"
@@ -103,6 +123,11 @@ def audit(
 
     if not report.issues:
         typer.echo("✓  No issues found.")
+
+    for origin in report.blocked_destinations:
+        typer.echo(
+            f"⚠  Skipped connectivity check for {origin}: not in --allow-origin for {harness}"
+        )
 
     typer.echo(f"\nScore: {report.score}/100")
 
